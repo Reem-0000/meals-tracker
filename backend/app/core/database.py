@@ -1,10 +1,12 @@
-"""Async SQLAlchemy 2.0 database engine and session lifecycle."""
+"""Async SQLAlchemy 2.0 database engine with SQLite WAL & foreign-key enforcement."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -20,11 +22,8 @@ class Base(DeclarativeBase):
 
 def _ensure_sqlite_dir(database_url: str) -> None:
     """Create parent directory for local SQLite file databases if needed."""
-    if not database_url.startswith("sqlite"):
+    if not database_url.startswith("sqlite") or ":memory:" in database_url:
         return
-    if ":memory:" in database_url:
-        return
-    # Extract path after sqlite+aiosqlite:///
     prefix = ":///"
     if prefix in database_url:
         raw_path = database_url.split(prefix, 1)[1]
@@ -32,18 +31,33 @@ def _ensure_sqlite_dir(database_url: str) -> None:
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
 
+def _configure_sqlite_connection(dbapi_connection: Any, _connection_record: Any) -> None:
+    """Enable foreign-key cascades, WAL journaling, and busy timeout on SQLite connections."""
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute("PRAGMA busy_timeout=5000")
+    finally:
+        cursor.close()
+
+
 class DatabaseManager:
     """Manages async engine, session factory, and schema initialization."""
 
     def __init__(self, database_url: str) -> None:
         _ensure_sqlite_dir(database_url)
-        connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
+        is_sqlite = database_url.startswith("sqlite")
+        connect_args = {"check_same_thread": False} if is_sqlite else {}
         self.engine: AsyncEngine = create_async_engine(
             database_url,
             echo=False,
             future=True,
             connect_args=connect_args,
         )
+        if is_sqlite:
+            event.listen(self.engine.sync_engine, "connect", _configure_sqlite_connection)
+
         self.session_factory: async_sessionmaker[AsyncSession] = async_sessionmaker(
             bind=self.engine,
             class_=AsyncSession,

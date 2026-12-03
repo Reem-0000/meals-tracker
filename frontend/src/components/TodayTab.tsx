@@ -8,6 +8,7 @@ import {
   Trash2,
   Utensils,
 } from "lucide-react";
+import { displayWeight, weightUnitLabel } from "../lib/date";
 import type { DaySummary, MealResponse, WeightPoint } from "../types/api";
 
 interface TodayTabProps {
@@ -103,6 +104,8 @@ export function TodayTab({
 }: TodayTabProps) {
   const [showNutrients, setShowNutrients] = useState(true);
   const [expandedMeals, setExpandedMeals] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const unitLabel = weightUnitLabel(day.unit_system);
 
   const calPct =
     day.targets.calories > 0
@@ -236,8 +239,8 @@ export function TodayTab({
           {day.weight.current_kg !== null ? (
             <div className="mt-1 flex items-baseline gap-2">
               <span className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                {day.weight.current_kg.toFixed(1)}
-                <span className="text-sm font-medium text-slate-400 ml-0.5">kg</span>
+                {displayWeight(day.weight.current_kg, day.unit_system).toFixed(1)}
+                <span className="text-sm font-medium text-slate-400 ml-0.5">{unitLabel}</span>
               </span>
               {day.weight.delta_prev_kg !== null && (
                 <span
@@ -248,7 +251,7 @@ export function TodayTab({
                   }`}
                 >
                   {day.weight.delta_prev_kg > 0 ? "+" : ""}
-                  {day.weight.delta_prev_kg.toFixed(1)}
+                  {displayWeight(day.weight.delta_prev_kg, day.unit_system).toFixed(1)}
                 </span>
               )}
             </div>
@@ -508,14 +511,36 @@ export function TodayTab({
                           <Pencil className="w-3.5 h-3.5" />
                           AI Fix
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteMeal(meal.id)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-xs font-semibold text-rose-600 dark:text-rose-400"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete
-                        </button>
+                        {confirmDeleteId === meal.id ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setConfirmDeleteId(null);
+                                await onDeleteMeal(meal.id);
+                              }}
+                              className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-semibold"
+                            >
+                              Confirm Delete
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-500"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(meal.id)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-xs font-semibold text-rose-600 dark:text-rose-400"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
+                        )}
                       </div>
                     </div>
                   )}

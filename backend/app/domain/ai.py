@@ -4,24 +4,35 @@ from __future__ import annotations
 
 import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from .enums import DailyDozenKey, JobStatus, MealCategory
 from .tracking import FoodItem, MealResponse, NutrientTotals
+
+# ~7 MB base64 string (~5.2 MB raw image) cap per uploaded photo
+MAX_PHOTO_DATA_URL_LENGTH = 7_000_000
+TIME_HHMM_PATTERN = r"^([01]\d|2[0-3]):[0-5]\d$"
 
 
 class PhotoAttachment(BaseModel):
     """Base64 data URL image uploaded from camera or gallery."""
 
     filename: str = Field(default="meal.jpg", max_length=120)
-    data_url: str = Field(min_length=20)
+    data_url: str = Field(min_length=20, max_length=MAX_PHOTO_DATA_URL_LENGTH)
+
+    @field_validator("data_url")
+    @classmethod
+    def validate_image_data_url(cls, value: str) -> str:
+        if not value.startswith("data:image/") or ";base64," not in value[:64]:
+            raise ValueError("Photo must be a valid base64 image data URL.")
+        return value
 
 
 class MealAnalysisRequest(BaseModel):
     """Request to analyze a meal (text + optional photos) or refine an existing meal."""
 
     log_date: datetime.date
-    logged_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    logged_time: str | None = Field(default=None, pattern=TIME_HHMM_PATTERN)
     category: MealCategory = MealCategory.LUNCH
     text: str = Field(default="", max_length=2000)
     photos: list[PhotoAttachment] = Field(default_factory=list, max_length=4)

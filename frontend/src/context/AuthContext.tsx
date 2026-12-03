@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { api, getStoredToken, setStoredToken } from "../lib/api";
+import { api, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
 import type { AuthConfig, UserPublic } from "../types/api";
 
 interface AuthContextValue {
@@ -25,6 +25,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     ai_provider: "agy",
   });
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setUser(null));
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   useEffect(() => {
     let active = true;

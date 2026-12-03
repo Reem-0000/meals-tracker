@@ -134,6 +134,7 @@ export interface DailyInsight {
 
 export interface DaySummary {
   log_date: string;
+  unit_system: "metric" | "imperial";
   targets: NutritionTargets;
   totals: NutrientTotals;
   enable_daily_dozen: boolean;

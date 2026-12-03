@@ -1,9 +1,11 @@
-"""Antigravity (AGY) AI provider using the Python SDK with CLI fallback."""
+"""Antigravity (AGY) AI provider using read-only Python SDK with sandboxed CLI fallback."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
+import tempfile
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -24,8 +26,11 @@ from app.domain.tracking import DaySummary, MealResponse
 class AgyProvider(AIProvider):
     """Connects Meals Tracker to Antigravity (AGY) as its AI engine.
 
-    Prefers the official `google-antigravity` Python SDK when installed, and
-    automatically falls back to the local `agy` CLI binary.
+    Security hardening:
+    - Prefers the official `google-antigravity` Python SDK in read-only mode (no write/shell tools).
+    - CLI fallback never passes `--dangerously-skip-permissions` and runs with `cwd`
+      scoped to an ephemeral empty/photo-only directory.
+    - Guarantees child subprocess termination (`kill` + `wait`) on timeout or cancellation.
     """
 
     name = "agy"
@@ -33,25 +38,27 @@ class AgyProvider(AIProvider):
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
-    async def _run_prompt(self, prompt: str) -> str:
-        """Execute a prompt via Antigravity Python SDK or `agy` CLI."""
+    async def _run_prompt(self, prompt: str, work_dir: Path | None = None) -> str:
+        """Execute a prompt via Antigravity Python SDK or sandboxed `agy` CLI."""
         sdk_output = await self._try_sdk(prompt)
         if sdk_output is not None:
             return sdk_output
-        return await self._run_cli(prompt)
+        return await self._run_cli(prompt, work_dir=work_dir)
 
     async def _try_sdk(self, prompt: str) -> str | None:
-        """Attempt execution via `google-antigravity` SDK if installed."""
+        """Attempt execution via `google-antigravity` SDK in strict read-only mode."""
         try:
             from google.antigravity import Agent, LocalAgentConfig  # type: ignore[import-not-found]
         except ImportError:
             return None
 
         try:
+            # LocalAgentConfig defaults to read-only mode (no shell/write capabilities).
             config = LocalAgentConfig(
                 system_instructions=(
                     "You are a precise nutrition analysis backend. "
-                    "Always respond with valid JSON matching the requested schema."
+                    "Always respond with valid JSON matching the requested schema. "
+                    "Never execute commands or modify files."
                 )
             )
             chunks: list[str] = []
@@ -63,8 +70,8 @@ class AgyProvider(AIProvider):
         except Exception as exc:
             raise AIProviderError(f"Antigravity SDK error: {exc}") from exc
 
-    async def _run_cli(self, prompt: str) -> str:
-        """Run `agy -p <prompt>` asynchronously without blocking the event loop."""
+    async def _run_cli(self, prompt: str, work_dir: Path | None = None) -> str:
+        """Run `agy -p <prompt>` asynchronously in an isolated working directory."""
         binary = shutil.which(self.settings.agy_binary) or self.settings.agy_binary
         cmd = [
             binary,
@@ -72,11 +79,20 @@ class AgyProvider(AIProvider):
             prompt,
             "--effort",
             self.settings.agy_effort,
-            "--dangerously-skip-permissions",
         ]
+
+        ephemeral_dir: tempfile.TemporaryDirectory[str] | None = None
+        if work_dir is None:
+            ephemeral_dir = tempfile.TemporaryDirectory(prefix="meals_agy_sandbox_")
+            cwd = ephemeral_dir.name
+        else:
+            cwd = str(work_dir)
+
+        proc: asyncio.subprocess.Process | None = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 *cmd,
+                cwd=cwd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -89,8 +105,17 @@ class AgyProvider(AIProvider):
                 f"Antigravity CLI '{self.settings.agy_binary}' was not found on PATH. "
                 "Install `agy` or set AI_PROVIDER=mock for offline testing."
             ) from exc
-        except TimeoutError as exc:
+        except (TimeoutError, asyncio.CancelledError) as exc:
+            if proc is not None and proc.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    proc.kill()
+                await proc.wait()
+            if isinstance(exc, asyncio.CancelledError):
+                raise
             raise AIProviderError("Timed out waiting for Antigravity (AGY) analysis.") from exc
+        finally:
+            if ephemeral_dir is not None:
+                ephemeral_dir.cleanup()
 
         stdout = stdout_b.decode("utf-8", errors="replace").strip()
         stderr = stderr_b.decode("utf-8", errors="replace").strip()
@@ -114,7 +139,8 @@ class AgyProvider(AIProvider):
             photo_paths=photo_paths,
             existing_meal=existing_meal,
         )
-        raw = await self._run_prompt(prompt)
+        work_dir = photo_paths[0].parent if photo_paths else None
+        raw = await self._run_prompt(prompt, work_dir=work_dir)
         try:
             json_str = extract_json_object(raw)
             return MealAnalysisResult.model_validate_json(json_str)

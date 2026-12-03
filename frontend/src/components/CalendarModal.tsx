@@ -25,6 +25,21 @@ export function CalendarModal({
 
   useEffect(() => {
     if (!open) return;
+    setViewYear(Number(selectedDate.slice(0, 4)));
+    setViewMonth(Number(selectedDate.slice(5, 7)));
+  }, [open, selectedDate]);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
     let active = true;
     api
       .getCalendarMonth(viewYear, viewMonth)
@@ -56,6 +71,9 @@ export function CalendarModal({
 
   return (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Choose date"
       className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-sm flex items-center justify-center p-4"
       onClick={onClose}
     >
