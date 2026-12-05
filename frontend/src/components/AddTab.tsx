@@ -11,7 +11,14 @@ import {
   X,
 } from "lucide-react";
 import { api, ApiError } from "../lib/api";
+import { displayWeight, nowLocalHHMM, toKg, weightUnitLabel } from "../lib/date";
 import type { DaySummary, MealCategory, MealResponse, PhotoAttachment } from "../types/api";
+
+export interface AnalysisBannerState {
+  running: boolean;
+  kind: "info" | "ok" | "err";
+  text: string;
+}
 
 interface AddTabProps {
   selectedDate: string;
@@ -20,6 +27,15 @@ interface AddTabProps {
   onClearMealToFix: () => void;
   onToggleHabit: (habitKey: string, completed: boolean) => Promise<void>;
   onRefreshDay: () => Promise<void>;
+  analysisState: AnalysisBannerState | null;
+  onSubmitAnalysis: (payload: {
+    log_date: string;
+    logged_time: string;
+    category: MealCategory;
+    text: string;
+    photos: PhotoAttachment[];
+    meal_id_to_fix?: string | null;
+  }) => Promise<boolean>;
 }
 
 const CATEGORIES: { key: MealCategory; label: string }[] = [
@@ -47,28 +63,34 @@ export function AddTab({
   onClearMealToFix,
   onToggleHabit,
   onRefreshDay,
+  analysisState,
+  onSubmitAnalysis,
 }: AddTabProps) {
-  const [weightVal, setWeightVal] = useState<string>(
-    day.weight.current_kg !== null ? day.weight.current_kg.toFixed(1) : "70.0"
+  const unitLabel = weightUnitLabel(day.unit_system);
+  const [weightVal, setWeightVal] = useState<string>(() =>
+    day.weight.current_kg !== null
+      ? displayWeight(day.weight.current_kg, day.unit_system).toFixed(1)
+      : day.unit_system === "imperial"
+        ? "154.0"
+        : "70.0"
   );
   const [weightMsg, setWeightMsg] = useState("");
 
   const [category, setCategory] = useState<MealCategory>(mealToFix?.category ?? "lunch");
   const [text, setText] = useState("");
   const [photos, setPhotos] = useState<PhotoAttachment[]>([]);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [statusMsg, setStatusMsg] = useState<{ kind: "info" | "ok" | "err"; text: string } | null>(
-    null
-  );
+  const [photoErr, setPhotoErr] = useState("");
 
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
 
+  const analyzing = !!analysisState?.running;
+
   useEffect(() => {
     if (day.weight.current_kg !== null) {
-      setWeightVal(day.weight.current_kg.toFixed(1));
+      setWeightVal(displayWeight(day.weight.current_kg, day.unit_system).toFixed(1));
     }
-  }, [day.weight.current_kg]);
+  }, [day.weight.current_kg, day.unit_system]);
 
   useEffect(() => {
     if (mealToFix) {
@@ -77,30 +99,44 @@ export function AddTab({
   }, [mealToFix]);
 
   function stepWeight(delta: number) {
-    const num = parseFloat(weightVal) || 70.0;
-    const next = Math.max(25, Math.min(300, Math.round((num + delta) * 10) / 10));
+    const isImperial = day.unit_system === "imperial";
+    const fallback = isImperial ? 154.0 : 70.0;
+    const minVal = isImperial ? 44 : 20;
+    const maxVal = isImperial ? 770 : 350;
+    const num = parseFloat(weightVal) || fallback;
+    const next = Math.max(minVal, Math.min(maxVal, Math.round((num + delta) * 10) / 10));
     setWeightVal(next.toFixed(1));
   }
 
   async function saveWeight() {
     const num = parseFloat(weightVal);
-    if (Number.isNaN(num) || num < 20 || num > 350) return;
+    if (Number.isNaN(num)) return;
+    const kg = toKg(num, day.unit_system);
+    if (kg < 20 || kg > 350) {
+      setWeightMsg("Out of range");
+      return;
+    }
     setWeightMsg("Saving...");
     try {
-      await api.upsertWeight({ log_date: selectedDate, weight_kg: num });
+      await api.upsertWeight({ log_date: selectedDate, weight_kg: kg });
       await onRefreshDay();
       setWeightMsg("Saved!");
       setTimeout(() => setWeightMsg(""), 2000);
-    } catch {
-      setWeightMsg("Error saving");
+    } catch (err) {
+      setWeightMsg(err instanceof ApiError ? err.message : "Error saving");
     }
   }
 
   async function handleFiles(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     if (!files.length) return;
+    setPhotoErr("");
     const added: PhotoAttachment[] = [];
     for (const f of files.slice(0, 4 - photos.length)) {
+      if (f.size > 5 * 1024 * 1024) {
+        setPhotoErr(`"${f.name}" exceeds the 5 MB photo limit.`);
+        continue;
+      }
       const data_url = await fileToDataUrl(f);
       added.push({ filename: f.name || "meal.jpg", data_url });
     }
@@ -111,45 +147,18 @@ export function AddTab({
   async function submitMeal(e: React.FormEvent) {
     e.preventDefault();
     if (!text.trim() && photos.length === 0) return;
-    setAnalyzing(true);
-    setStatusMsg({ kind: "info", text: "Analyzing your meal with AI..." });
-
-    try {
-      const job = await api.analyzeMeal({
-        log_date: selectedDate,
-        category,
-        text: text.trim(),
-        photos,
-        meal_id_to_fix: mealToFix?.id ?? null,
-      });
-
-      // Poll until done
-      for (let attempt = 0; attempt < 90; attempt++) {
-        await new Promise((r) => setTimeout(r, 1200));
-        const polled = await api.getAnalysisJob(job.job_id);
-        if (polled.status === "done") {
-          setText("");
-          setPhotos([]);
-          if (mealToFix) onClearMealToFix();
-          await onRefreshDay();
-          setStatusMsg({ kind: "ok", text: polled.reply || "Meal logged!" });
-          setAnalyzing(false);
-          return;
-        }
-        if (polled.status === "error") {
-          setStatusMsg({ kind: "err", text: polled.error || "Analysis failed." });
-          setAnalyzing(false);
-          return;
-        }
-      }
-      setStatusMsg({ kind: "err", text: "Timed out waiting for AI analysis." });
-    } catch (err) {
-      setStatusMsg({
-        kind: "err",
-        text: err instanceof ApiError ? err.message : "Failed to submit meal.",
-      });
-    } finally {
-      setAnalyzing(false);
+    const started = await onSubmitAnalysis({
+      log_date: selectedDate,
+      logged_time: nowLocalHHMM(),
+      category,
+      text: text.trim(),
+      photos,
+      meal_id_to_fix: mealToFix?.id ?? null,
+    });
+    if (started) {
+      setText("");
+      setPhotos([]);
+      if (mealToFix) onClearMealToFix();
     }
   }
 
@@ -231,6 +240,12 @@ export function AddTab({
           className="hidden"
         />
 
+        {photoErr && (
+          <div className="rounded-2xl bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+            {photoErr}
+          </div>
+        )}
+
         {/* Attached Photos Preview */}
         {photos.length > 0 && (
           <div className="flex gap-2 overflow-x-auto pb-1">
@@ -243,6 +258,7 @@ export function AddTab({
                 />
                 <button
                   type="button"
+                  aria-label="Remove photo"
                   onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== idx))}
                   className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-slate-900 text-white flex items-center justify-center shadow"
                 >
@@ -291,17 +307,17 @@ export function AddTab({
           </button>
         </div>
 
-        {statusMsg && (
+        {analysisState && (
           <div
             className={`rounded-2xl px-3.5 py-2.5 text-xs font-medium ${
-              statusMsg.kind === "ok"
+              analysisState.kind === "ok"
                 ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300"
-                : statusMsg.kind === "err"
+                : analysisState.kind === "err"
                   ? "bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300"
                   : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300"
             }`}
           >
-            {statusMsg.text}
+            {analysisState.text}
           </div>
         )}
       </form>
@@ -319,6 +335,7 @@ export function AddTab({
         <div className="flex items-center gap-2">
           <button
             type="button"
+            aria-label="Decrease weight"
             onClick={() => stepWeight(-0.1)}
             className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95"
           >
@@ -334,6 +351,7 @@ export function AddTab({
           />
           <button
             type="button"
+            aria-label="Increase weight"
             onClick={() => stepWeight(0.1)}
             className="w-11 h-11 rounded-2xl bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95"
           >
@@ -344,7 +362,7 @@ export function AddTab({
             onClick={saveWeight}
             className="px-4 h-11 rounded-2xl bg-emerald-600 text-white text-xs font-semibold shadow-sm active:scale-95"
           >
-            Save kg
+            Save {unitLabel}
           </button>
         </div>
       </section>

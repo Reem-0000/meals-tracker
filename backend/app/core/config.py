@@ -1,4 +1,4 @@
-"""Application configuration via Pydantic BaseSettings."""
+"""Application configuration via Pydantic BaseSettings with production guards."""
 
 from __future__ import annotations
 
@@ -6,8 +6,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEFAULT_DEV_SECRET = "dev-insecure-secret-change-in-production"
+_KNOWN_WEAK_SECRETS = {
+    _DEFAULT_DEV_SECRET,
+    "change-me-in-production-use-a-long-random-string",
+    "secret",
+    "changeme",
+}
 
 
 class Settings(BaseSettings):
@@ -33,10 +41,13 @@ class Settings(BaseSettings):
     )
 
     # Security
-    jwt_secret: str = "dev-insecure-secret-change-in-production"
+    jwt_secret: str = _DEFAULT_DEV_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
     invite_code: str = ""
+    trust_proxy_headers: bool = False
+    auth_rate_limit_max_requests: int = 20
+    auth_rate_limit_window_seconds: int = 60
 
     # Database
     database_url: str = "sqlite+aiosqlite:///./data/meals_tracker.db"
@@ -49,6 +60,17 @@ class Settings(BaseSettings):
 
     # Static frontend bundle path (optional, for single-port self-hosting)
     frontend_dist_dir: Path = Path(__file__).resolve().parents[3] / "frontend" / "dist"
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> Settings:
+        """Reject default or short JWT secrets when running in production."""
+        if self.app_env == "production":
+            secret = self.jwt_secret.strip()
+            if len(secret) < 32 or secret in _KNOWN_WEAK_SECRETS:
+                raise ValueError(
+                    "JWT_SECRET must be a strong random string (>= 32 chars) in production."
+                )
+        return self
 
 
 @lru_cache(maxsize=1)

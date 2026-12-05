@@ -130,6 +130,7 @@ class TrackingService:
 
         return DaySummary(
             log_date=log_date,
+            unit_system=profile.unit_system,
             targets=profile.targets,
             totals=day_totals,
             enable_daily_dozen=profile.enable_daily_dozen,

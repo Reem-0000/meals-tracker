@@ -52,7 +52,7 @@ class MealCreate(BaseModel):
     """Manual creation payload for a meal entry."""
 
     log_date: datetime.date
-    logged_time: str = Field(default="12:00", pattern=r"^\d{2}:\d{2}$")
+    logged_time: str = Field(default="12:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     category: MealCategory = MealCategory.LUNCH
     title: str = Field(min_length=1, max_length=160)
     notes: str = Field(default="", max_length=500)
@@ -64,7 +64,7 @@ class MealCreate(BaseModel):
 class MealUpdate(BaseModel):
     """Update payload for an existing meal."""
 
-    logged_time: str | None = Field(default=None, pattern=r"^\d{2}:\d{2}$")
+    logged_time: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     category: MealCategory | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     notes: str | None = Field(default=None, max_length=500)
@@ -157,6 +157,7 @@ class DaySummary(BaseModel):
     """Complete dashboard payload for a single day (Today tab)."""
 
     log_date: datetime.date
+    unit_system: str = "metric"
     targets: NutritionTargets
     totals: NutrientTotals
     enable_daily_dozen: bool

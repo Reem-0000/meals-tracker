@@ -12,8 +12,16 @@ import type {
   WeightSummary,
 } from "../types/api";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 const TOKEN_KEY = "meals_tracker_token";
+
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
 
 export function getStoredToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -35,6 +43,15 @@ export class ApiError extends Error {
   }
 }
 
+function safeParseJson(text: string): Record<string, unknown> | null {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(init.headers);
@@ -45,23 +62,37 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  const res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new ApiError("Network error: unable to reach the server.", 0);
+  }
+
   if (res.status === 204) {
     return undefined as T;
   }
 
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  const data = safeParseJson(text);
 
   if (!res.ok) {
+    if (res.status === 401 && token && !path.startsWith("/api/v1/auth/login")) {
+      setStoredToken(null);
+      unauthorizedHandler?.();
+    }
     const detail = data?.detail;
     const message =
       typeof detail === "string"
         ? detail
         : Array.isArray(detail) && detail[0]?.msg
           ? String(detail[0].msg)
-          : `Request failed (${res.status})`;
+          : `Server error (${res.status})`;
     throw new ApiError(message, res.status);
+  }
+
+  if (data === null && text.trim().length > 0) {
+    throw new ApiError("Received unexpected non-JSON response from server.", res.status);
   }
   return data as T;
 }
@@ -113,6 +144,7 @@ export const api = {
 
   analyzeMeal: (payload: {
     log_date: string;
+    logged_time: string;
     category: MealCategory;
     text: string;
     photos: PhotoAttachment[];

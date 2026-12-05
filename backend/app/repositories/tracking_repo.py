@@ -1,4 +1,4 @@
-"""Repository for meals, weight logs, habit logs, and daily insights."""
+"""Repository for meals, weight logs, habit logs, insights, and durable AI jobs."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import datetime
 from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import DailyInsightORM, HabitLogORM, MealORM, WeightLogORM
+from app.db.models import AnalysisJobORM, DailyInsightORM, HabitLogORM, MealORM, WeightLogORM
 
 
 class TrackingRepository:
@@ -226,3 +226,49 @@ class TrackingRepository:
         await self.session.commit()
         await self.session.refresh(row)
         return row
+
+    # --- Analysis Jobs ---
+
+    async def create_job(
+        self,
+        *,
+        job_id: str,
+        user_id: str,
+        log_date: datetime.date,
+    ) -> AnalysisJobORM:
+        job = AnalysisJobORM(
+            id=job_id,
+            user_id=user_id,
+            log_date=log_date,
+            status="queued",
+        )
+        self.session.add(job)
+        await self.session.commit()
+        await self.session.refresh(job)
+        return job
+
+    async def get_job(self, user_id: str, job_id: str) -> AnalysisJobORM | None:
+        stmt = select(AnalysisJobORM).where(
+            and_(AnalysisJobORM.id == job_id, AnalysisJobORM.user_id == user_id)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none()
+
+    async def update_job(
+        self,
+        job_id: str,
+        *,
+        status: str,
+        reply: str = "",
+        error: str = "",
+        meal_id: str | None = None,
+    ) -> None:
+        job = await self.session.get(AnalysisJobORM, job_id)
+        if job is None:
+            return
+        job.status = status
+        job.reply = reply
+        job.error = error
+        job.meal_id = meal_id
+        job.updated_at = datetime.datetime.now(datetime.UTC)
+        await self.session.commit()

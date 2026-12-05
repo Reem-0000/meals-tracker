@@ -49,7 +49,7 @@ async def analyze_meal(
     current_user: UserORM = Depends(get_current_user),
     analysis_service: AnalysisService = Depends(get_analysis_service),
 ) -> AnalysisJobResponse:
-    return analysis_service.enqueue_meal_analysis(current_user.id, payload)
+    return await analysis_service.enqueue_meal_analysis(current_user.id, payload)
 
 
 @router.get("/jobs/{job_id}", response_model=AnalysisJobResponse)
@@ -58,4 +58,4 @@ async def get_analysis_job(
     current_user: UserORM = Depends(get_current_user),
     analysis_service: AnalysisService = Depends(get_analysis_service),
 ) -> AnalysisJobResponse:
-    return analysis_service.get_job(current_user.id, job_id)
+    return await analysis_service.get_job(current_user.id, job_id)
