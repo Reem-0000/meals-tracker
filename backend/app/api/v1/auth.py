@@ -16,8 +16,10 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 def _enforce_auth_rate_limit(request: Request) -> None:
     limiter = getattr(request.app.state, "auth_rate_limiter", None)
+    settings = getattr(request.app.state, "settings", None)
+    trust_proxy = bool(getattr(settings, "trust_proxy_headers", False))
     if limiter is not None:
-        limiter.check(client_ip_from_request(request))
+        limiter.check(client_ip_from_request(request, trust_proxy_headers=trust_proxy))
 
 
 @router.get("/config")

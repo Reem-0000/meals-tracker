@@ -8,9 +8,9 @@ services:
     env_file:
       - .env
     environment:
-      # Inside Docker, default to `mock` unless `google-antigravity` or `agy` is installed in the image.
-      # For local host `agy` CLI usage, run `./start.sh` directly on the host machine.
-      AI_PROVIDER: ${AI_PROVIDER:-mock}
+      # Use a separate DOCKER_AI_PROVIDER variable so copying .env.example (which sets
+      # AI_PROVIDER=agy for host runs) does not accidentally break the container default.
+      AI_PROVIDER: ${DOCKER_AI_PROVIDER:-mock}
     volumes:
       - ./data:/app/backend/data
     restart: unless-stopped

@@ -26,6 +26,11 @@ function TrackerShell() {
   const [dark, setDark] = useState(() => localStorage.getItem("meals_theme") === "dark");
 
   const pollRunRef = useRef(0);
+  const selectedDateRef = useRef(selectedDate);
+
+  useEffect(() => {
+    selectedDateRef.current = selectedDate;
+  }, [selectedDate]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -109,7 +114,9 @@ function TrackerShell() {
             const polled = await api.getAnalysisJob(job.job_id);
             if (pollRunRef.current !== runId) return;
             if (polled.status === "done") {
-              await loadDay();
+              if (selectedDateRef.current === payload.log_date) {
+                await loadDay();
+              }
               setAnalysisState({
                 running: false,
                 kind: "ok",

@@ -46,9 +46,10 @@ class SlidingWindowRateLimiter:
                 self._hits.pop(k, None)
 
 
-def client_ip_from_request(request: Request) -> str:
-    """Extract a best-effort client IP for rate limiting."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+def client_ip_from_request(request: Request, *, trust_proxy_headers: bool = False) -> str:
+    """Extract client IP for rate limiting; only trust X-Forwarded-For behind a known proxy."""
+    if trust_proxy_headers:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
     return request.client.host if request.client else "unknown"

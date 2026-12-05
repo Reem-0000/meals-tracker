@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24 * 7  # 7 days
     invite_code: str = ""
+    trust_proxy_headers: bool = False
     auth_rate_limit_max_requests: int = 20
     auth_rate_limit_window_seconds: int = 60
 

@@ -45,6 +45,7 @@ def build_meal_analysis_prompt(
     text: str,
     photo_paths: list[Path],
     existing_meal: MealResponse | None = None,
+    use_relative_photo_paths: bool = False,
 ) -> str:
     """Construct a strict, injection-hardened prompt for structured meal nutrition analysis."""
     schema_json = json.dumps(MealAnalysisResult.model_json_schema(), indent=2)
@@ -82,9 +83,14 @@ def build_meal_analysis_prompt(
         sections.append("MODE: NEW MEAL. Estimate realistic portions and macro/micronutrients.")
 
     if photo_paths:
-        paths_str = ", ".join(p.name for p in photo_paths)
+        if use_relative_photo_paths:
+            paths_str = ", ".join(p.name for p in photo_paths)
+            location_note = "located in the current working directory"
+        else:
+            paths_str = ", ".join(str(p.resolve()) for p in photo_paths)
+            location_note = "at these exact temporary paths"
         sections.append(
-            f"Meal Photos (located in the current working directory): inspect ONLY these "
+            f"Meal Photos ({location_note}): inspect ONLY these "
             f"image files to identify foods and portion sizes: {paths_str}"
         )
 

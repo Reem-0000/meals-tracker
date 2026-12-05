@@ -17,6 +17,7 @@ from sqlalchemy import text
 from app.ai.agy_provider import AgyProvider
 from app.ai.base import AIProviderError
 from app.ai.mock_provider import MockAIProvider
+from app.ai.prompts import build_meal_analysis_prompt
 from app.core.config import Settings
 from app.domain.enums import MealCategory
 from app.domain.profile import ProfileResponse
@@ -258,16 +259,43 @@ async def test_auth_rate_limit_and_api_404_and_sqlite_pragmas(tmp_path: Path) ->
             traversal = await ac.get("/../dist_private/secret.txt")
             assert "TOP_SECRET" not in traversal.text
 
-            # Rate limiting triggers 429 on 3rd auth request
-            for _ in range(2):
+            # Rate limiting triggers 429 on 3rd auth request even if X-Forwarded-For is spoofed
+            for idx in range(2):
                 r = await ac.post(
                     "/api/v1/auth/login",
+                    headers={"X-Forwarded-For": f"10.0.0.{idx + 1}"},
                     json={"email": "nobody@example.com", "password": "wrongpassword"},
                 )
                 assert r.status_code == 401
             r3 = await ac.post(
                 "/api/v1/auth/login",
+                headers={"X-Forwarded-For": "10.0.0.99"},
                 json={"email": "nobody@example.com", "password": "wrongpassword"},
             )
             assert r3.status_code == 429
             assert "Retry-After" in r3.headers
+
+
+def test_meal_prompt_uses_absolute_paths_for_sdk_and_relative_for_cli(tmp_path: Path) -> None:
+    photo = tmp_path / "meal_1.jpg"
+    photo.write_bytes(b"fake")
+    profile = ProfileResponse(display_name="Test")
+
+    sdk_prompt = build_meal_analysis_prompt(
+        profile=profile,
+        category=MealCategory.LUNCH,
+        text="Salad",
+        photo_paths=[photo],
+        use_relative_photo_paths=False,
+    )
+    assert str(photo.resolve()) in sdk_prompt
+
+    cli_prompt = build_meal_analysis_prompt(
+        profile=profile,
+        category=MealCategory.LUNCH,
+        text="Salad",
+        photo_paths=[photo],
+        use_relative_photo_paths=True,
+    )
+    assert "meal_1.jpg" in cli_prompt
+    assert str(photo.resolve()) not in cli_prompt

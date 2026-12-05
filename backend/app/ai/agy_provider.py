@@ -38,6 +38,14 @@ class AgyProvider(AIProvider):
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
+    def _has_sdk(self) -> bool:
+        """Return True when the optional `google-antigravity` Python SDK is importable."""
+        try:
+            import google.antigravity  # type: ignore[import-not-found]  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
     async def _run_prompt(self, prompt: str, work_dir: Path | None = None) -> str:
         """Execute a prompt via Antigravity Python SDK or sandboxed `agy` CLI."""
         sdk_output = await self._try_sdk(prompt)
@@ -132,15 +140,19 @@ class AgyProvider(AIProvider):
         photo_paths: list[Path],
         existing_meal: MealResponse | None = None,
     ) -> MealAnalysisResult:
+        use_sdk = self._has_sdk()
         prompt = build_meal_analysis_prompt(
             profile=profile,
             category=category,
             text=text,
             photo_paths=photo_paths,
             existing_meal=existing_meal,
+            use_relative_photo_paths=not use_sdk,
         )
         work_dir = photo_paths[0].parent if photo_paths else None
-        raw = await self._run_prompt(prompt, work_dir=work_dir)
+        raw = await (self._try_sdk(prompt) if use_sdk else self._run_cli(prompt, work_dir=work_dir))
+        if raw is None:
+            raw = await self._run_cli(prompt, work_dir=work_dir)
         try:
             json_str = extract_json_object(raw)
             return MealAnalysisResult.model_validate_json(json_str)

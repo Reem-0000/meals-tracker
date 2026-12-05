@@ -99,9 +99,12 @@ export function AddTab({
   }, [mealToFix]);
 
   function stepWeight(delta: number) {
-    const fallback = day.unit_system === "imperial" ? 154.0 : 70.0;
+    const isImperial = day.unit_system === "imperial";
+    const fallback = isImperial ? 154.0 : 70.0;
+    const minVal = isImperial ? 44 : 20;
+    const maxVal = isImperial ? 770 : 350;
     const num = parseFloat(weightVal) || fallback;
-    const next = Math.max(40, Math.min(700, Math.round((num + delta) * 10) / 10));
+    const next = Math.max(minVal, Math.min(maxVal, Math.round((num + delta) * 10) / 10));
     setWeightVal(next.toFixed(1));
   }
 
